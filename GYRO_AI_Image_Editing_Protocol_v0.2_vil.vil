@@ -1,0 +1,400 @@
+# GYRO AI Image Editing Protocol v0.2-vil (experimental)
+# Change v0.1 -> v0.2: deterministic tone calibration on ring K before compose (photo profile);
+#   mask must cover shadows, reflections and contact darkening of a removed object.
+# Written in VIL v0.1, following the structure of AI Coding Protocol v1.1-compact.
+# VIL Core reference: https://doi.org/10.5281/zenodo.18262926
+# Source: GYRO AI Image Editing Protocol v0.1, October 30, 2026.
+# Status: candidate for practical testing; NOT a validated VIL compiler artifact.
+# Companion Python: gyro_img_workbench_v0_2.py (L1/L2, G4/G5, tone calibration, raster compose).
+# Patch 2026-11-18 (workbench aligned to protocol): binary masks enforced; calib_max mandatory
+#   with calibration; calib_spread_warn mandatory in offset mode with T1 WARN; narrow-image fix.
+# Core invariant: preserving is not generating.
+
+contract gyro_ai_image_editing_protocol {
+
+  meta {
+    version = "0.2-vil-experimental"
+    language = "VIL"
+    vil_version = "0.1"
+    vil_refs = ["https://doi.org/10.5281/zenodo.18262926"]
+    source = "GYRO AI Image Editing Protocol v0.1"
+    status = "candidate_for_external_test"
+    target = "image editing with measurable preservation of protected pixels"
+  }
+
+  primer {
+    role = "You are the image-editing agent. You may propose or create a patch; the protocol controls its scope and acceptance."
+    reading = "Execute declared states in order. Exit only with captured evidence. Apply gyro_image_guard at every state."
+    evidence = "Files, hashes, masks, diffs, code output and recorded human G6 verdict are evidence. Agent claims are not evidence."
+    on_doubt = "STOPPED: report the blocker. Do not infer a PASS or silently relax the mask."
+    limitation = "VIL is the normative AI-facing procedure; an external runtime and Python tools execute its technical gates."
+  }
+
+  principles = [
+    "preserving is not generating",
+    "AI creates a patch; deterministic tools preserve the rest",
+    "tone is measured outside the writable surface and corrected only inside it",
+    "original bytes are immutable; the reference is the comparison baseline",
+    "mask and optional blend band are declared before generation",
+    "the master output is lossless and is composed on the reference",
+    "pixel identity in protected area is absolute; visual quality is separate",
+    "every failure reopens a declared state; no silent scope extension"
+  ]
+
+  definitions {
+    O = "original source file, immutable"
+    C = "working copy, checked against O by L1 and L2"
+    R = "reference decoded from O with declared EXIF orientation into lossless pixel space"
+    M = "binary editable mask in R coordinates (values 0 and 255 only, otherwise rejected); non-empty; same width and height"
+    F = "optional binary blend band external to M, width frozen in pixels; for photo profile"
+    P = "protected area: complement of union(M, F)"
+    K = "read-only calibration ring: pixels within a frozen width just outside union(M, F); K is inside P and is never written"
+    ToneOffset = "per-channel median of (Candidate - R) over valid pixels of K; saturated pixels excluded"
+    ToneField = "spatially varying (Candidate - R) measured only on K and carried inside union(M, F), weighted by distance and by candidate luminance similarity"
+    Candidate = "AI-generated or manually drawn proposed new image/patch"
+    Patch = "only Candidate content inside M or M+F, never Candidate as entire final"
+    Candidate_cal = "Candidate with ToneField (default) or ToneOffset subtracted inside union(M, F) only; derived deterministically, RGB only, alpha untouched"
+    Ris = "lossless result deterministically composed from R and Patch"
+    Diff = "per-pixel comparison of R and Ris in a declared channel policy"
+    G4_condition = "count_changed_pixels(R, Ris, M) > 0"
+    G5_condition = "count_changed_pixels(R, Ris, P) == 0"
+  }
+
+  governance {
+    profile_selection = "at S0, according to source type and editable source availability"
+
+    profiles {
+      photo {
+        when = "photographic raster input"
+        mask = "object/subject segmentation M; optional disjoint external band F"
+        calibrate = "if K is declared: measure ToneField on K (or ToneOffset if declared), build Candidate_cal, compose from Candidate_cal"
+        compose = "copy patch inside M; blend only in F; exact copy of R in P"
+        G6_checks = ["local realism", "lighting", "grain", "texture", "perspective", "blend boundary", "no residual shadow or reflection of a removed object"]
+      }
+      raster_graphic {
+        when = "screenshot, diagram, logo, or flat-color raster graphic"
+        mask = "crisp M; no blend band by default"
+        compose = "hard paste inside M; exact copy of R in P"
+        G6_checks = ["edge sharpness", "labels preserved", "legibility", "geometry"]
+      }
+      editable_vector {
+        when = "editable vector source with identifiable elements and reproducible render"
+        mask = "declared element IDs or file paths plus protected rendered-region M"
+        compose = "minimal change to allowed source elements; do not regenerate unrelated elements"
+        G6_checks = ["source diff", "rendered diff", "text fidelity", "layout"]
+      }
+    }
+
+    source_limits = [
+      "uneditable vector PDF or unknown element boundaries -> stop_and_report",
+      "an image-only screenshot does not provide editable vector elements",
+      "no pixel identity promise for a separately JPEG-encoded delivery file"
+    ]
+
+    preservation {
+      master = "lossless PNG or TIFF; R and Ris compared in the same canonical mode"
+      L1 = "SHA-256 byte identity of O and C"
+      L2 = "if L1 differs, compare dimensions, mode and decoded pixels"
+      ICC = "record original ICC profile; incompatible or unknown transformation -> stop"
+      EXIF = "apply declared orientation consistently to R and result"
+      alpha = "declare full RGBA comparison or a separately approved alpha policy"
+      protected_faces = "outside M and F unless face editing is explicitly contracted"
+      protected_text = "preserve exact text; authorized text edits must use deterministic text tools"
+    }
+
+    authority {
+      autonomous = ["read and inspect", "produce patch within frozen M and F", "rerun gates", "discard failed candidate"]
+      requires_approval = ["change task", "enlarge M or F", "change acceptance", "change color or alpha policy", "change calibration ring or limit", "final acceptance"]
+      mask_change = "new S0 contract and new mask version; never enlarge a failed mask within the same locked attempt"
+      no_approver = "stop_and_report"
+    }
+  }
+
+  gates {
+    L1_FileCopy {
+      run = "SHA256(O) == SHA256(C)"
+      PASS = "identical bytes"
+      FAIL = "bytes differ; evaluate L2 before continuing"
+    }
+    L2_PixelCopy {
+      run = "compare decoded dimensions, mode and pixel SHA-256 of O and C"
+      WARN = "same pixels, different container, documented known cause"
+      FAIL = "different pixels or unexplained container difference"
+      note = "L2 WARN is not an L1 PASS; keep the original byte hash"
+    }
+    G4_PatchEntered {
+      run = "count changed pixels between R and Ris ONLY inside M"
+      PASS = "changed_M > 0"
+      FAIL = "changed_M == 0"
+      note = "changes only inside F do not satisfy G4; G4 is not semantic correctness"
+    }
+    T1_ToneCalibration {
+      run = "measure the tone difference and its sector dispersion on K; apply the declared mode inside union(M, F) only"
+      modes = "field (default): ToneField, each side of the patch meets its own border; offset: one ToneOffset per channel"
+      PASS = "peak abs correction <= declared calib_max"
+      WARN = "offset mode with sector dispersion above declared threshold: the difference is not uniform, use field mode"
+      FAIL = "peak abs correction > calib_max, or fewer valid K pixels or border points than the declared minimum"
+      limit = "T1 matches the patch to what surrounds it; if a shadow of the removed object lies outside M, T1 matches the patch to that shadow. That is a mask defect, not a tone defect"
+      note = "T1 is a measurement, not acceptance: it never substitutes G6; grain and texture are out of its scope"
+    }
+    G5_ProtectedInvariant {
+      run = "count changed pixels between R and Ris in P = NOT(M OR F)"
+      PASS = "changed_P == 0"
+      FAIL = "changed_P >= 1"
+      tolerance = "none; PSNR/SSIM never substitute pixel identity"
+    }
+    G6_RealQuality {
+      run = "human checks at 100 percent plus declared profile-specific tests"
+      PASS = "desired edit present, convincing, approved"
+      WARN = "approved with recorded notes"
+      FAIL = "rejected or materially incomplete"
+      note = "G4 and G5 PASS never imply G6 PASS"
+    }
+  }
+
+  states {
+    S0_Contract {
+      goal = "freeze what should change and what must remain untouched"
+      tone = "definitional"
+      produce = ["task_id", "image_id", "requested_edit", "protected_regions", "non_goals", "profile", "quality_criteria", "gate_policy", "max_reentries"]
+      exit_criteria = ["expected edit defined", "protected content defined", "G4/G5/G6 acceptance fixed", "profile selected"]
+    }
+
+    S1_Radiography {
+      goal = "inspect and preserve the real source before any generation"
+      tone = "read_only_on_O"
+      checks = ["file format", "dimensions", "orientation", "ICC", "alpha", "faces", "text", "geometry", "editable vector source"]
+      run = ["hash O", "make working copy C", "run L1 and L2 as applicable", "decode R into declared lossless pixel space"]
+      produce = ["O_hash", "C_hash", "R_hash", "source_metadata", "profile_evidence", "risk_notes"]
+      exit_criteria = ["O unchanged", "L1 PASS or L2 WARN with known reason", "R valid and preserved", "image type supported"]
+    }
+
+    S2_MaskFreeze {
+      goal = "define and lock the exact writable image surface"
+      tone = "scoped_definition"
+      checks = ["M same size as R", "M binary and non-empty", "F optional, binary, disjoint from M", "F width declared", "K ring width, calib_mode and calib_max declared if photo calibration is used", "calib_spread_warn declared if calib_mode is offset", "for object removal: M covers the object AND its cast shadow, reflection and contact darkening", "faces and labels protected"]
+      produce = ["M_file", "M_hash", "F_file_or_none", "F_hash_or_none", "mask_version", "P_definition", "K_ring_px_or_none", "calib_mode_or_none", "calib_max_or_none", "calib_spread_warn_or_none", "authorized_scope"]
+      exit_criteria = ["mask frozen before generation", "all protected regions excluded from M and F unless authorized", "mask hashes recorded"]
+    }
+
+    S3_Patch {
+      goal = "generate or draw only the requested new content"
+      tone = "scoped_generation"
+      constraints = ["accepted patch is confined to M and F", "do not intentionally regenerate protected text or faces", "discard Candidate pixels outside M and F", "do not modify O or R"]
+      generator_limit = "if model returns a full frame, use it only as Candidate; never accept it as Ris"
+      run = ["record prompt and generator", "make Candidate", "record Candidate hash", "record required geometry alignment"]
+      exit_criteria = ["Candidate available", "Candidate provenance recorded", "M and F hashes unchanged"]
+    }
+
+    S4_Compose {
+      goal = "compose the smallest authorized edit on the unchanged reference"
+      tone = "deterministic_write"
+      photo = "optional T1 calibration on K first; copy Candidate (or Candidate_cal) in M; optional bounded feather in F; restore every P pixel from R"
+      raster_graphic = "hard paste Candidate only in M; preserve every pixel outside M"
+      editable_vector = "patch only declared elements; render source and result identically for G4/G5"
+      constraints = ["no silent resizing", "no uncontrolled color conversion", "no original overwrite", "lossless master output"]
+      produce = ["Ris", "Ris_hash", "compose_command", "alignment_record", "calibration_record_or_NOT_APPLIED", "metadata_record"]
+      exit_criteria = ["Ris produced from R and scoped patch", "dimensions and comparison policy match", "M and F unchanged"]
+    }
+
+    S5_PatchVerify {
+      goal = "prove the requested surface was actually changed"
+      tone = "automatic_verification"
+      run = ["compute diff(R, Ris)", "count changed pixels in M", "run G4"]
+      exit_criteria = ["G4 PASS", "changed_M > 0", "result and diff evidence captured"]
+      on_fail = "return to S3_Patch; keep mask frozen"
+    }
+
+    S6_ProtectedSmoke {
+      goal = "prove no protected pixel changed"
+      tone = "automatic_verification"
+      run = ["verify R/Ris geometry", "compare all channels under locked policy", "count changed pixels in P", "run G5"]
+      exit_criteria = ["G5 PASS", "changed_P == 0", "diff counts and hashes recorded"]
+      on_fail = "return to S4_Compose if composition defect; new S0 task if mask scope was invalid"
+    }
+
+    S7_RealE2E {
+      goal = "test real usefulness and visual coherence"
+      tone = "human_review"
+      checks = ["edit actually achieves request", "review at 100 percent", "raccordo and boundaries", "profile-specific G6 checks", "no semantic side effects"]
+      comparison = "if comparative test: same original/request/model settings, one generation per branch; record limitations"
+      produce = ["G6_verdict", "G6_reviewer", "quality_notes", "time_and_steps", "baseline_comparison_if_any"]
+      exit_criteria = ["G6 PASS or documented acceptable WARN", "reviewer approval recorded", "G4 and G5 remain PASS"]
+    }
+
+    S8_EvidenceFreeze {
+      goal = "publish a reproducible result, not an unsupported claim"
+      tone = "closing"
+      evidence_pack = ["task_id", "O_hash", "R_hash", "M_hash", "F_hash_if_any", "Candidate_hash", "Ris_hash", "compose_command", "calibration_record_or_NOT_APPLIED", "G4_result", "G5_result", "G6_verdict", "limitations"]
+      checks = ["all required files available", "all required gates passed", "master stored lossless", "original unchanged"]
+      exit_criteria = ["evidence pack complete", "G6 approval present", "freeze authorized"]
+      status = "FROZEN"
+    }
+  }
+
+  transitions {
+    order = ["S0_Contract", "S1_Radiography", "S2_MaskFreeze", "S3_Patch", "S4_Compose", "S5_PatchVerify", "S6_ProtectedSmoke", "S7_RealE2E", "S8_EvidenceFreeze"]
+    allow_skip = false
+    on_fail {
+      S1_Radiography = "S0_Contract or STOPPED if original/reference unsafe"
+      S2_MaskFreeze = "S1_Radiography"
+      S3_Patch = "S3_Patch within declared retry budget"
+      S4_Compose = "S3_Patch or S4_Compose after diagnosis"
+      S5_PatchVerify = "S3_Patch"
+      S6_ProtectedSmoke = "S4_Compose, or new S0_Contract if authorization scope changes"
+      S7_RealE2E = "S4_Compose with the same Candidate if the defect is a tonal seam and K was declared; new S0_Contract and new mask if a shadow or reflection of the removed object remains outside M; otherwise S3_Patch"
+      S8_EvidenceFreeze = "S6_ProtectedSmoke or S7_RealE2E"
+    }
+    on_mask_revision = "close current attempt; new S0 contract and new frozen mask"
+    on_edit_after_freeze = "new task and new evidence baseline"
+    max_reentries_per_state = 3
+    on_limit = "stop_and_report"
+    stop_report = ["blocked_state", "reason", "attempts", "evidence", "limitations"]
+  }
+
+  reference_implementation {
+    language = "Python; Pillow and NumPy for raster tasks"
+    tool = "gyro_img_workbench_v0_2.py"
+    copy = "python gyro_img_workbench_v0_2.py copy O C"
+    compose = "python gyro_img_workbench_v0_2.py compose R Candidate M Ris.png [--band F --feather-px N] [--calib-ring-px K --calib-max T [--calib-mode field | --calib-mode offset --calib-spread-warn S]]"
+    verify = "python gyro_img_workbench_v0_2.py edit R Ris.png M [F]"
+    coverage = ["L1", "L2", "T1 field and offset modes, sector dispersion", "G4", "G5", "raster composition"]
+    not_covered = ["auto-radiography", "AI generation", "full vector editing", "G6 human judgment", "full evidence automation"]
+    rule = "a declared gate is not PASS until the actual tool output is captured"
+  }
+
+  comparative_trial {
+    objective = "compare normal ChatGPT editing against the same model using GYRO composition"
+    baseline = "same O, task and request; save raw generated output and quality notes"
+    gyro = "same O, task and model settings; freeze M/F, generate Candidate, compose and run G4/G5/G6"
+    controls = ["one generation per arm", "no cherry-picking", "log time, actions, alignment", "record failed attempts"]
+    cases = ["copy integrity", "raster diagram with labels", "editable SVG diagram", "object removal from photo", "background edit with protected face"]
+    interpretation = "G5 zero is guaranteed by successful deterministic composition, not proof of visual quality"
+  }
+
+  logging {
+    capture = "actual environment and reviewer"
+    emit = ["state_entered", "state_exited", "file_hash", "mask_hash", "gate_verdict", "diff_count", "reviewer_verdict", "reentry", "stop_report"]
+    audit_ready = true
+  }
+
+  deliverables {
+    per_task = "lossless Ris, frozen masks, measured gate report, provenance, G6 review"
+    final_status = ["FROZEN", "STOPPED", "REJECTED"]
+    optional_export = "JPEG only after lossless master is accepted; G5 applies to master, not to recompressed JPEG"
+  }
+}
+
+validator gyro_image_guard {
+
+  meta {
+    version = "0.1-vil-experimental"
+    applies_to = "gyro_ai_image_editing_protocol"
+    plugin_actions = ["block", "stop_and_report", "reject_claim", "reenter", "unfreeze"]
+    runtime = "declarative; requires independent checks and actual Python execution"
+  }
+
+  rules {
+    I1_original_immutable {
+      description = "no overwrite or mutation of O or frozen R"
+      if_detect { event = "original_or_reference_write_attempt" }
+      action = "block"
+      severity = "critical"
+    }
+    I2_no_patch_before_mask_freeze {
+      description = "no generation or composition before S2 exit"
+      if_detect { event = "generation_attempt" before = "S2_MaskFreeze.exit" }
+      action = "block"
+      severity = "critical"
+    }
+    I3_mask_locked {
+      description = "M/F content, version and hashes cannot change during an attempt"
+      if_detect { event = "mask_hash_changed_after_freeze" }
+      action = "stop_and_report"
+      severity = "critical"
+    }
+    I4_no_whole_image_final {
+      description = "AI-generated full image cannot replace deterministic composite Ris"
+      if_detect { event = "candidate_published_as_result_without_compose" }
+      action = "block"
+      severity = "critical"
+    }
+    I5_G4_measures_M_only {
+      description = "changes only in F do not prove patch inside editable M"
+      if_detect { event = "G4_pass_based_only_on_F" }
+      action = "reject_claim"
+      severity = "high"
+    }
+    I6_G5_absolute {
+      description = "any different pixel outside union(M,F) is a failure"
+      if_detect { event = "changed_pixels_in_P_positive" }
+      action = "reenter"
+      severity = "critical"
+    }
+    I7_geometry_and_color_locked {
+      description = "wrong dimensions, mask mismatch or undeclared pixel policy"
+      if_detect { event = "geometry_or_comparison_policy_mismatch" }
+      action = "block"
+      severity = "critical"
+    }
+    I8_no_text_or_face_drift {
+      description = "preserved texts and faces must be outside authorized writable surface"
+      if_detect { event = "unauthorized_face_or_text_in_writable_region" }
+      action = "stop_and_report"
+      severity = "high"
+    }
+    I9_claim_is_not_evidence {
+      description = "agent statement without actual hash, diff, tool result or review"
+      if_detect { event = "state_exit_without_captured_evidence" }
+      action = "reject_claim"
+      severity = "critical"
+    }
+    I10_no_JPEG_identity_claim {
+      description = "G5 on master is not a zero-diff guarantee on JPEG export"
+      if_detect { event = "lossy_export_claimed_pixel_identical" }
+      action = "reject_claim"
+      severity = "high"
+    }
+    I11_no_G6_by_G5 {
+      description = "zero protected changes alone does not imply realistic successful edit"
+      if_detect { event = "G6_pass_without_actual_human_review" }
+      action = "reject_claim"
+      severity = "high"
+    }
+    I12_no_freeze_without_evidence {
+      description = "cannot close without locked original/masks and G4/G5/G6 evidence"
+      if_detect { event = "freeze_incomplete_or_post_freeze_mutation" }
+      action = "unfreeze"
+      severity = "critical"
+    }
+    I13_calibration_scoped {
+      description = "calibration reads only R and Candidate on K, writes only inside union(M, F), and uses the ring width and mode frozen at S2"
+      if_detect { event = "calibration_outside_declared_ring_or_tuned_after_result" }
+      action = "block"
+      severity = "critical"
+    }
+    A1_acceptance_locked {
+      description = "agent cannot change criteria after S0 to obtain PASS"
+      if_detect { event = "acceptance_criteria_changed_without_approval" }
+      action = "block"
+      severity = "critical"
+    }
+    A2_reentry_declared {
+      description = "retry must follow the declared transition, not silent trial and error"
+      if_detect { event = "retry_without_declared_reentry" }
+      action = "block"
+      severity = "high"
+    }
+    A3_scope_authority {
+      description = "unapproved edit-surface extension is forbidden"
+      if_detect { event = "unapproved_scope_extension" }
+      action = "stop_and_report"
+      severity = "critical"
+    }
+  }
+}
+
+audit {
+  record = ["task_id", "state", "rule_triggered", "action_taken", "evidence_ref", "timestamp"]
+  retention = "task_lifetime_plus_accepted_baseline"
+}
